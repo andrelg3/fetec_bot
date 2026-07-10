@@ -123,7 +123,7 @@ async def responder_usuario(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # 4. Servidor Web Integrado (Evita erro de porta no Render)
 async def handle_ping(request):
-    return web.Response(text="Jarvis FETEC Online!")
+    return web.Response(text="FETEC Online!")
 
 async def main():
     inicializar_banco()
