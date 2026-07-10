@@ -93,29 +93,26 @@ async def responder_usuario(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
         return
         
-    texto_usuario = update.message.text
     chat_id = update.message.chat_id
-    user_id = update.message.from_user.id
     
     try:
-        await context.bot.send_chat_action(chat_id=chat_id, action="typing")
+        # Tenta ler o arquivo exatamente como o bot faz
+        if EDITAL_PATH.exists():
+            texto_do_edital = EDITAL_PATH.read_text(encoding='utf-8', errors='ignore').strip()
+            
+            if not texto_do_edital:
+                resposta_teste = "⚠️ O arquivo 'conteudo_editais.txt' existe no servidor, mas está TOTALMENTE VAZIO."
+            else:
+                # Pega apenas as primeiras linhas para não estourar o limite de caracteres do Telegram
+                trecho = texto_do_edital[:1000]
+                resposta_teste = f"✅ Arquivo lido com sucesso no Render!\n\n**Total de caracteres:** {len(texto_do_edital)}\n\n**Começo do texto:**\n{trecho}"
+        else:
+            resposta_teste = f"❌ O arquivo 'conteudo_editais.txt' NÃO foi encontrado no servidor.\nCaminho esperado: {EDITAL_PATH}"
+            
+        await update.message.reply_text(resposta_teste, parse_mode="Markdown")
         
-        salvar_no_historico(user_id, "user", texto_usuario)
-        contexto_conversa = obter_historico(user_id)
-        
-        instrucao_sistema = obter_instrucao_sistema()
-        mensagens_api = [{"role": "system", "content": instrucao_sistema}] + contexto_conversa
-        
-        completion = groq_client.chat.completions.create(
-            model=MODELO_IA,
-            messages=mensagens_api,
-            temperature=0.3
-        )
-        
-        resposta_ia = completion.choices[0].message.content
-        
-        salvar_no_historico(user_id, "assistant", resposta_ia)
-        await update.message.reply_text(resposta_ia, parse_mode="Markdown")
+    except Exception as e:
+        await update.message.reply_text(f"💥 Erro físico ao tentar ler o arquivo: {str(e)}")
         
     except Exception as e:
         print(f"❌ [Erro na execução]: {e}")
