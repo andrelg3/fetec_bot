@@ -9,7 +9,6 @@ from telegram import Update
 from telegram.ext import Application, MessageHandler, filters, ContextTypes
 from groq import Groq
 
-# Configurações de Pastas e Ambiente
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(dotenv_path=BASE_DIR / '.env')
 
@@ -17,17 +16,19 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 groq_client = Groq(api_key=GROQ_API_KEY)
-MODELO_IA = "llama-3.1-8b-instant"
+
+# MUDANÇA 1: Mudamos para o modelo Versatile que aceita muito mais contexto
+MODELO_IA = "llama-3.3-70b-versatile"
 DB_PATH = BASE_DIR / 'tutor_memoria.db'
 EDITAL_PATH = BASE_DIR / 'conteudo_editais.txt'
 
-# 1. Carrega o texto extraído dos PDFs
 def carregar_base_conhecimento():
     if EDITAL_PATH.exists():
         try:
             conteudo = EDITAL_PATH.read_text(encoding='utf-8', errors='ignore').strip()
             if conteudo:
-                return conteudo
+                # MUDANÇA 2: Corta o texto em 15.000 caracteres para blindar os Tokens da Groq
+                return conteudo[:15000]
         except Exception as e:
             print(f"❌ Erro ao ler o arquivo de texto: {e}")
     return "Diretrizes gerais da FETECMS."
@@ -35,17 +36,15 @@ def carregar_base_conhecimento():
 def obter_instrucao_sistema():
     base_texto = carregar_base_conhecimento()
     return (
-        "Você é o Consultor Inteligente da FETECMS (Feira de Tecnologias, Engenharias e Ciências de MS).\n"
+        "Você é o Consultor Inteligente da FETECMS.\n"
         "Sua missão é ajudar alunos e orientadores com dúvidas sobre as regras e prazos da feira.\n\n"
-        "REGRAS DIRETAS:\n"
-        "1. Responda de forma gentil, prestativa e sempre em Português Brasileiro.\n"
+        "REGRAS:\n"
+        "1. Responda de forma gentil e curta em Português Brasileiro.\n"
         "2. Baseie suas respostas estritamente no texto fornecido abaixo.\n"
-        "3. Se a informação não estiver no texto, diga educadamente que não encontrou no edital atual e oriente a contatar a organização. Não invente regras.\n"
-        "4. Use Markdown para destacar pontos importantes (listas, negritos).\n\n"
+        "3. Se não encontrar a informação, diga educadamente que não localizou no trecho atual do edital.\n\n"
         f"=== CONTEÚDO DO EDITAL ===\n{base_texto}"
     )
 
-# 2. Banco de Dados para Memória de Contexto (Estilo Jarvis)
 def inicializar_banco():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -66,10 +65,9 @@ def salvar_no_historico(user_id, role, content):
         cursor = conn.cursor()
         cursor.execute("INSERT INTO historico (user_id, role, content) VALUES (?, ?, ?)", (str(user_id), role, content))
         conn.commit()
-        # Mantém apenas as últimas 10 mensagens para não sobrecarregar o prompt
         cursor.execute("""
             DELETE FROM historico 
-            WHERE id NOT IN (SELECT id FROM historico WHERE user_id = ? ORDER BY id DESC LIMIT 10)
+            WHERE id NOT IN (SELECT id FROM historico WHERE user_id = ? ORDER BY id DESC LIMIT 6)
             AND user_id = ?
         """, (str(user_id), str(user_id)))
         conn.commit()
@@ -88,7 +86,6 @@ def obter_historico(user_id):
     except Exception as e:
         return []
 
-# 3. Processamento das Mensagens do Telegram
 async def responder_usuario(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
         return
@@ -106,7 +103,6 @@ async def responder_usuario(update: Update, context: ContextTypes.DEFAULT_TYPE):
         instrucao_sistema = obter_instrucao_sistema()
         mensagens_api = [{"role": "system", "content": instrucao_sistema}] + contexto_conversa
         
-        # Chamada da Groq
         completion = groq_client.chat.completions.create(
             model=MODELO_IA,
             messages=mensagens_api,
@@ -119,19 +115,16 @@ async def responder_usuario(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(resposta_ia, parse_mode="Markdown")
         
     except Exception as e:
-        # Se der erro na Groq, o bot vai cuspir o erro exato no Telegram para sabermos o que é
         erro_detalhado = f"💥 Erro na Groq: {str(e)}"
         print(erro_detalhado)
-        await update.message.reply_text(erro_detalhado)
+        await update.message.reply_text("Desculpe, tive um problema ao processar sua pergunta. Pode tentar de novo?")
 
-# 4. Servidor Web Integrado (Evita erro de porta no Render)
 async def handle_ping(request):
-    return web.Response(text="FETEC Online!")
+    return web.Response(text="Jarvis FETEC Online!")
 
 async def main():
     inicializar_banco()
     
-    # Inicializa Bot do Telegram
     builder = Application.builder().token(TELEGRAM_TOKEN)
     app = builder.build()
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, responder_usuario))
@@ -141,7 +134,6 @@ async def main():
     await app.updater.start_polling(drop_pending_updates=True)
     print("🤖 Bot conectado ao Telegram!")
     
-    # Inicializa Servidor Web na mesma thread assíncrona
     web_app = web.Application()
     web_app.router.add_get('/', handle_ping)
     
